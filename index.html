@@ -970,6 +970,44 @@ function drawDust(now, F) {
   }
 }
 
+/* ---------- fireworks finale ---------- */
+const FW = [], FW_CH = [C_AT, C_STAR, C_PLUS, C_COLON, C_DOT];
+let fwNext = 0;
+function drawFireworks(now) {
+  if (stage < 6 || T < STAGE_END[6]) { FW.length = 0; fwNext = now + 0.4; return; }
+  if (now >= fwNext) {
+    fwNext = now + 0.9 + Math.random() * 0.8;
+    const n = 120, ang = new Float32Array(n), sp = new Float32Array(n);
+    for (let i = 0; i < n; i++) { ang[i] = Math.random() * 2 * Math.PI; sp[i] = 34 * Math.sqrt(Math.random()); }
+    FW.push({ x: 18 + Math.random() * 88, y: (0.07 + Math.random() * 0.15) * GR, t0: now, hue: Math.random() * 360, ang, sp, boom: false });
+  }
+  for (let k = FW.length - 1; k >= 0; k--) {
+    const f = FW[k], t = now - f.t0, rise = 0.7;
+    if (t < rise) {
+      const u = easeOut(t / rise), y = floorRow + (f.y - floorRow) * u;
+      put(f.x, y, C_COLON, hsl(f.hue, 40, 85), 0.9, 600);
+      put(f.x, y + 1, C_DOT, hsl(f.hue, 40, 75), 0.5, 600);
+      continue;
+    }
+    const b = t - rise;
+    if (b > 1.9) { FW.splice(k, 1); continue; }
+    if (!f.boom) {
+      f.boom = true;
+      if (audioOK()) {
+        const pan = (f.x - cx) / cx * 0.7;
+        noise(0, 0.6, 700, 120, 1, 0.22, 0.004, pan);
+        for (let i = 0; i < 6; i++) noise(0.25 + Math.random() * 0.6, 0.03, 5000, 5000, 4, 0.03, 0.002, pan);
+      }
+    }
+    const s = (1 - Math.exp(-2.4 * b)) / 2.4, fall = 2.2 * b * b, fade = 1 - b / 1.9;
+    const c = FW_CH[Math.min(4, Math.floor(b / 0.45))], col = hsl(f.hue, 90, 58 + 14 * fade);
+    for (let i = 0; i < f.ang.length; i++) {
+      put(f.x + Math.cos(f.ang[i]) * f.sp[i] * s, f.y + Math.sin(f.ang[i]) * f.sp[i] * s * AR + fall, c, col, Math.min(1, 0.4 + fade) * (0.75 + 0.25 * Math.sin(now * 20 + i)), 600);
+    }
+    if (b < 0.6) halo(f.x, f.y, 14, col, 0.9 * (1 - b / 0.6));
+  }
+}
+
 /* ---------- hands ---------- */
 let hands = null, camOn = false, video = null, small = null, sctx = null, busy = false, lastSend = 0, gotResult = false, sendFails = 0;
 let camW = 16, camH = 9, camSq = 9, lastLms = [];
@@ -1037,9 +1075,14 @@ function handleTwist(others, now) {
 function onHands(res) {
   gotResult = true;
   const now = performance.now() / 1000, raw = res.multiHandLandmarks || [];
-  lastLms = raw;
-  const hs = [];
-  for (const lm of raw) if (inSquare(lm)) hs.push(feat(lm));
+  const hs = [], kept = [];
+  for (const lm of raw) {
+    if (!inSquare(lm)) continue;
+    const h = feat(lm);
+    if (hs.some(o => dist(o.P[0], h.P[0]) < 0.6 * o.size && dist(o.palm, h.palm) < 0.6 * o.size)) continue;
+    hs.push(h); kept.push(lm);
+  }
+  lastLms = kept;
   if (paused || !started) return;
   const sh = hs.find(h => h.hang);
   if (sh) {
@@ -1069,6 +1112,12 @@ function drawCam() {
     for (const [a, b] of BONES) { ctx.moveTo(px(a), py(a)); ctx.lineTo(px(b), py(b)); }
     ctx.stroke();
     for (let j = 0; j < 21; j++) { const r = (j === 4 || j === 8 || j === 12 || j === 16 || j === 20) ? 2.4 : 1.6; ctx.beginPath(); ctx.roundRect(px(j) - r, py(j) - r, 2 * r, 2 * r, r); ctx.fill(); }
+  }
+  const need = stage < 6 ? stage + 1 : 0, got = Math.max(0, G.cnt), d = S * 0.07, gap = d * 0.45;
+  ctx.fillStyle = got === need ? 'rgba(242,205,110,0.95)' : 'rgba(255,255,255,0.9)'; ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.2;
+  for (let i = 0; i < Math.max(got, need); i++) {
+    ctx.beginPath(); ctx.roundRect(x + gap + i * (d + gap), y + S - d - gap, d, d, d * 0.3);
+    if (i < got) ctx.fill(); else ctx.stroke();
   }
   ctx.restore();
   ctx.save(); ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -1108,6 +1157,7 @@ function frame() {
   drawComets(rot, clock);
   drawGifts(rot);
   drawDust(clock, F);
+  drawFireworks(clock);
   applyHalos(clock);
   render();
   drawCam();
@@ -1120,7 +1170,6 @@ function start() {
   if (started) return;
   started = true;
   if (SP) SP.play();
-  spBox.classList.add('off');
   initAudio();
   resetFilm();
   startCamera();
